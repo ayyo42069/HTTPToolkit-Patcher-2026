@@ -8,6 +8,8 @@ const __patcherFs = (await import('fs')).default;
 const __patcherOs = (await import('os')).default;
 const __patcherPath = (await import('path')).default;
 const __patcherElectron = (await import('electron'));
+const __patcherElectronApp = __patcherElectron.app || __patcherElectron.default?.app;
+const __patcherElectronSession = __patcherElectron.session || __patcherElectron.default?.session;
 const __patcherElectronNet = __patcherElectron.net || __patcherElectron.default?.net;
 // --- End Patcher Imports ---
 
@@ -99,7 +101,7 @@ const __patcherRequest = async (method, url) => {
       if (i < attempts.length - 1) await new Promise(r => setTimeout(r, 200 * (i + 1)));
     }
   }
-  if (!__patcherProxyAgent && typeof app !== 'undefined' && app.isReady() && __patcherElectronNet?.fetch) {
+  if (!__patcherProxyAgent && __patcherElectronApp?.isReady?.() && __patcherElectronNet?.fetch) {
     try {
       const res = await __patcherElectronNet.fetch(url, { method, signal: AbortSignal.timeout(15000) });
       const data = Buffer.from(await res.arrayBuffer());
@@ -329,10 +331,12 @@ __patcherApp.all(/(.*)/, async (req, res) => {
   }
 });
 
-__patcherApp.listen(__patcherPort, () => console.log(`[Patcher] Running on port ${__patcherPort}`));
+const __patcherServer = __patcherApp.listen(__patcherPort, () => console.log(`[Patcher] Running on port ${__patcherPort}`));
+__patcherServer.on('error', err => console.error(`[Patcher] Server error on port ${__patcherPort}:`, err?.message || err));
+__patcherElectronApp.on('will-quit', () => __patcherServer.close());
 
 // Fix CORS and intercept account API at the Electron session level
-app.on('ready', () => {
+__patcherElectronApp.on('ready', () => {
   // Remember each request's real browser Origin so we can reflect it back in the
   // CORS response. Reflecting (instead of hard-coding an origin) is what lets the
   // account/pricing fetches survive being redirected to our local __patcher_api:
@@ -340,7 +344,7 @@ app.on('ready', () => {
   // the browser actually sent, with credentials allowed.
   const __patcherOriginByReq = new Map();
 
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+  __patcherElectronSession.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     // Block telemetry
     const blocked = ['events.httptoolkit.tech'];
     try {
@@ -369,7 +373,7 @@ app.on('ready', () => {
   });
 
   // LAYER 2: Redirect any account/auth API calls to our fake endpoint
-  session.defaultSession.webRequest.onBeforeRequest(
+  __patcherElectronSession.defaultSession.webRequest.onBeforeRequest(
     { urls: ['https://api.httptoolkit.tech/*', 'https://accounts.httptoolkit.tech/*'] },
     (details, callback) => {
       try {
@@ -386,7 +390,7 @@ app.on('ready', () => {
     }
   );
 
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+  __patcherElectronSession.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const headers = details.responseHeaders ?? {};
     // Drop any existing CORS headers (from the real server or our own express app)
     // so we don't end up with duplicate/conflicting values.
